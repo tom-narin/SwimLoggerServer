@@ -1,0 +1,4 @@
+node_modules
+saved_sessions
+.env
+.DS_Store

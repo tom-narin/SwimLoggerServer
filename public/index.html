@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SwimLogger Pro - Elite Compact</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        body { background: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; }
+        .lane-card { 
+            background: white; border-radius: 16px; border: 1px solid #e2e8f0;
+            display: flex; flex-direction: column; padding: 0.75rem; 
+            box-shadow: 0 2px 4px -1px rgb(0 0 0 / 0.05); transition: all 0.2s ease;
+        }
+        .custom-scrollbar::-webkit-scrollbar { width: 2px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        .op-button {
+            aspect-ratio: 1 / 1; display: flex; align-items: center; justify-content: center;
+            border-radius: 10px; transition: all 0.1s;
+        }
+        .op-button:active { transform: scale(0.92); }
+        .text-timer { font-size: clamp(1.2rem, 2.5vw, 1.8rem); }
+        .text-lap { font-size: clamp(0.9rem, 1.8vw, 1.2rem); }
+    </style>
+</head>
+<body class="p-2 md:p-4">
+    <header class="mb-4 flex justify-between items-center bg-white px-4 py-3 rounded-2xl shadow-sm border border-slate-200">
+        <div class="flex items-center gap-2">
+            <h1 class="text-lg font-black text-slate-800 tracking-tighter uppercase">SwimLogger <span class="text-blue-600">Pro</span></h1>
+        </div>
+        <div class="flex items-center gap-3">
+            <button onclick="unlockAudio()" id="unlock-btn" class="px-3 py-1 rounded-full bg-blue-600 text-white text-[9px] font-black uppercase tracking-widest animate-pulse">🔊 Enable Audio</button>
+            <div id="status" class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-600 text-[9px] font-black uppercase border border-emerald-100 tracking-widest">Online</div>
+        </div>
+    </header>
+
+    <div id="swimmers-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 max-w-[1600px] mx-auto pb-10"></div>
+
+    <script>
+        const socket = io();
+        socket.emit('join', JSON.stringify({type: 'dashboard'}));
+
+        let swimmers = {};
+        let laneMapping = {};
+        let swimmerArchives = {};
+        let uiStates = {}; 
+        const laneNumbers = Array.from({length: 10}, (_, i) => i + 1);
+
+        // ROBUST WEB AUDIO BEEP
+        function playWebBeep() {
+            try {
+                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                
+                // Square wave is much louder and "buzzer-like" than Sine
+                osc.type = 'square'; 
+                osc.frequency.setValueAtTime(800, ctx.currentTime);
+                
+                // Maximize volume
+                gain.gain.setValueAtTime(1.0, ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(1.0, ctx.currentTime + 0.25);
+                gain.gain.linearRampToValueAtTime(0.0, ctx.currentTime + 0.3); // Sharp cut
+                
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.3);
+                setTimeout(() => ctx.close(), 500);
+            } catch(e) { console.error("Beep Error:", e); }
+        }
+
+        function webSay(text) {
+            if (!('speechSynthesis' in window)) return;
+            const msg = new SpeechSynthesisUtterance(text);
+            const voices = window.speechSynthesis.getVoices();
+            if (voices.length > 0) msg.voice = voices.find(v => v.lang.startsWith('en')) || voices[0];
+            window.speechSynthesis.cancel();
+            setTimeout(() => window.speechSynthesis.speak(msg), 50);
+        }
+
+        function unlockAudio() {
+            playWebBeep();
+            setTimeout(() => webSay("System Ready"), 600);
+            document.getElementById('unlock-btn').classList.add('hidden');
+        }
+
+        function formatTime(ms) {
+            if (!ms) return "00:00.00";
+            const totalSeconds = ms / 1000;
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = Math.floor(totalSeconds % 60);
+            const hundredths = Math.floor((ms % 1000) / 10);
+            return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}.${hundredths.toString().padStart(2, '0')}`;
+        }
+
+        function formatSpeechTime(ms) {
+            const totalSeconds = ms / 1000;
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = (totalSeconds % 60).toFixed(2);
+            if (minutes > 0) return `${minutes} minute ${seconds} seconds`;
+            return `${seconds} seconds`;
+        }
+
+        socket.on('update_all', (data) => {
+            swimmers = data.swimmers;
+            laneMapping = data.laneMapping;
+            renderDashboard();
+        });
+
+        function renameSwimmer(id, currentName) {
+            const newName = prompt(`Enter new name for device ${id}:`, currentName);
+            if (newName && newName !== currentName) {
+                socket.emit('rename_swimmer', JSON.stringify({ id, newName }));
+                if (swimmers[id]) {
+                    swimmers[id].name = newName;
+                    renderDashboard();
+                }
+            }
+        }
+
+        function executeCommand(laneNum, cmd) {
+            const id = laneMapping[laneNum];
+            if (!id) return;
+            const s = swimmers[id] || { name: `Lane ${laneNum}` };
+            const laneName = s.name || `Lane ${laneNum}`;
+
+            if (id.startsWith('Manual-')) {
+                if (cmd === 'web_start') {
+                    webSay(`${laneName}, Take your marks`);
+                    setTimeout(() => { 
+                        playWebBeep(); 
+                        socket.emit('session_start', JSON.stringify({ id: id, timestamp: Date.now() })); 
+                    }, 2500);
+                } else if (cmd === 'web_lap') {
+                    const now = Date.now();
+                    const lastLapEnd = s.laps.length > 0 ? s.startTime + s.laps.reduce((a, c) => a + c.duration, 0) : s.startTime;
+                    const dur = now - lastLapEnd;
+                    socket.emit('lap_completed', JSON.stringify({ id: id, lap: s.laps.length + 1, duration: dur }));
+                    webSay(`Lap ${s.laps.length + 1}, ${formatSpeechTime(dur)}`);
+                } else if (cmd === 'web_stop') {
+                    const now = Date.now();
+                    const lastLapEnd = s.laps.length > 0 ? s.startTime + s.laps.reduce((a, c) => a + c.duration, 0) : s.startTime;
+                    const dur = now - lastLapEnd;
+                    const lapNum = s.laps.length + 1;
+                    
+                    // Record final lap
+                    socket.emit('lap_completed', JSON.stringify({ id: id, lap: lapNum, duration: dur }));
+                    
+                    // Give a small delay for lap to process then stop
+                    setTimeout(() => {
+                        socket.emit('session_stop', JSON.stringify({ id: id, total: now - s.startTime }));
+                        webSay(`Session Stopped. Total time ${formatSpeechTime(now - s.startTime)}`);
+                    }, 100);
+                } else if (cmd === 'web_reset') {
+                    socket.emit('session_stop', JSON.stringify({ id: id, total: 0 }));
+                }
+            } else {
+                socket.emit(cmd, JSON.stringify({ id: id }));
+            }
+        }
+
+        function assignLane(laneNumber, swimmerId) {
+            if (swimmerId === 'manual') {
+                const virtualId = `Manual-Lane-${laneNumber}`;
+                socket.emit('join', JSON.stringify({ type: 'swimmer', id: virtualId }));
+                setTimeout(() => socket.emit('assign_lane', JSON.stringify({ laneNumber, swimmerId: virtualId })), 200);
+            } else {
+                socket.emit('assign_lane', JSON.stringify({ laneNumber, swimmerId }));
+            }
+        }
+
+        function saveLaneSession(id) {
+            const s = swimmers[id];
+            if (!s || (s.laps.length === 0 && s.totalTime === 0)) return;
+            if (!swimmerArchives[id]) swimmerArchives[id] = [];
+            swimmerArchives[id].unshift({ date: new Date().toLocaleTimeString(), total: s.totalTime, laps: s.laps.length });
+            renderDashboard();
+        }
+
+        function toggleSection(laneId, section) {
+            uiStates[`${laneId}-${section}`] = !uiStates[`${laneId}-${section}`];
+            renderDashboard();
+        }
+
+        function renderDashboard() {
+            const grid = document.getElementById('swimmers-grid');
+            grid.innerHTML = '';
+            laneNumbers.forEach(num => {
+                const id = laneMapping[num];
+                const s = swimmers[id];
+                const archive = id ? (swimmerArchives[id] || []) : [];
+                const lapsOpen = uiStates[`Lane-${num}-laps`] === true;
+                const archiveOpen = uiStates[`Lane-${num}-archive`] === true;
+
+                if (!s) {
+                    grid.innerHTML += `<div class="lane-card border-dashed border-2 border-slate-200 justify-center items-center text-center p-4">
+                        <span class="text-[9px] font-black text-slate-300 mb-2 uppercase tracking-widest">Lane ${num}</span>
+                        <select onchange="assignLane(${num}, this.value)" class="w-full text-[10px] font-bold p-1 bg-white rounded border border-slate-200 outline-none">
+                            <option value="">Assign...</option>
+                            <option value="manual">Manual</option>
+                            ${Object.keys(swimmers).filter(sid => !Object.values(laneMapping).includes(sid) && !sid.startsWith('Manual-')).map(sid => `<option value="${sid}">${swimmers[sid].name || sid}</option>`).join('')}
+                        </select>
+                    </div>`;
+                    return;
+                }
+
+                const isRunning = s.status === 'RUNNING';
+                grid.innerHTML += `
+                    <div class="lane-card">
+                        <div class="flex justify-between items-center mb-2">
+                            <div class="flex items-center gap-1 min-w-0 cursor-pointer group" onclick="renameSwimmer('${id}', '${s.name || id}')">
+                                <div class="w-2 h-2 rounded-full ${isRunning ? 'bg-red-500 animate-pulse' : 'bg-green-500'}"></div>
+                                <span class="font-black text-slate-800 uppercase text-[10px] truncate group-hover:text-blue-600 transition-colors">
+                                    ${id.startsWith('Manual-') ? '💻 ' : ''}${s.name || 'Lane ' + num}
+                                </span>
+                                <svg class="w-2.5 h-2.5 text-slate-300 opacity-0 group-hover:opacity-100" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="3"><path d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+                            </div>
+                            <button onclick='assignLane(${num}, "unassign")' class="text-slate-300 hover:text-red-500"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12" stroke-width="3"/></svg></button>
+                        </div>
+
+                        <div class="bg-slate-900 p-2 rounded-xl mb-2 text-center border-b-2 border-blue-600">
+                            <p class="text-timer font-mono font-black text-white leading-none">${formatTime(s.totalTime)}</p>
+                        </div>
+
+                        <div class="flex items-center gap-1 mb-2">
+                            <div class="flex-1 bg-emerald-50 p-1.5 rounded-lg border border-emerald-100 text-center">
+                                <p class="text-lap font-mono font-bold text-emerald-700 leading-none">${formatTime(s.currentLapTime)}</p>
+                            </div>
+                            <div class="flex gap-1">
+                                ${isRunning ? 
+                                    `<button onclick='executeCommand(${num}, "web_stop")' class="op-button w-8 h-8 bg-red-600 text-white shadow-sm"><svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M4 4h12v12H4z"/></svg></button>` :
+                                    `<button onclick='executeCommand(${num}, "web_start")' class="op-button w-8 h-8 bg-blue-600 text-white shadow-sm"><svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M4.5 3L15.5 10 4.5 17V3z"/></svg></button>`
+                                }
+                                <button onclick='executeCommand(${num}, "web_lap")' class="op-button w-8 h-8 bg-emerald-600 text-white shadow-sm"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="4"><path d="M12 4v16m8-8H4"/></svg></button>
+                            </div>
+                        </div>
+
+                        <!-- SEPARATE SAVE AND RESET -->
+                        <div class="grid grid-cols-2 gap-2 mb-2">
+                            <button onclick='saveLaneSession("${id}")' class="bg-slate-800 text-white py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-blue-600 transition-colors">💾 Save</button>
+                            <button onclick='executeCommand(${num}, "web_reset")' class="bg-slate-100 text-slate-600 py-1.5 rounded-lg text-[9px] font-black uppercase hover:bg-red-500 hover:text-white transition-colors">🗑️ Reset</button>
+                        </div>
+
+                        <div class="border-t border-slate-100 pt-1">
+                            <div onclick='toggleSection("Lane-${num}", "laps")' class="flex justify-between items-center cursor-pointer py-1 group">
+                                <span class="text-[8px] font-black text-slate-400 uppercase">Laps (${s.laps.length})</span>
+                                <svg class="w-2 h-2 text-slate-300 transition-transform ${lapsOpen ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 9l-7 7-7-7" stroke-width="4"/></svg>
+                            </div>
+                            <div class="overflow-y-auto custom-scrollbar space-y-1 ${lapsOpen ? 'max-h-24 mt-1' : 'hidden'}">
+                                ${s.laps.map(l => `<div class="flex justify-between text-[9px] py-0.5 border-b border-slate-50 px-1"><span class="text-slate-400 font-bold">L${l.lap}</span><span class="font-mono font-bold text-slate-700">${formatTime(l.duration)}</span></div>`).reverse().join('')}
+                            </div>
+
+                            <div onclick='toggleSection("Lane-${num}", "archive")' class="flex justify-between items-center cursor-pointer py-1 group mt-1">
+                                <span class="text-[8px] font-black text-slate-400 uppercase">Archive (${archive.length})</span>
+                                <svg class="w-2 h-2 text-slate-300 transition-transform ${archiveOpen ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 9l-7 7-7-7" stroke-width="4"/></svg>
+                            </div>
+                            <div class="overflow-y-auto custom-scrollbar space-y-1 ${archiveOpen ? 'max-h-20 mt-1' : 'hidden'}">
+                                ${archive.map(h => `<div class="flex justify-between text-[8px] bg-slate-50 p-1 rounded border border-slate-100"><span class="text-slate-400">${h.date}</span><span class="font-mono font-bold">${formatTime(h.total)}</span></div>`).join('')}
+                            </div>
+                        </div>
+                    </div>`;
+            });
+        }
+        renderDashboard();
+    </script>
+</body>
+</html>
