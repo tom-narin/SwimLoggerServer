@@ -1,0 +1,42 @@
+name: swim_logger_mobile
+description: Elite Swim Timing & Periodization Platform
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  sqflite: ^2.3.0          # SQLite database
+  path: ^1.8.3             # Path manipulation
+  path_provider: ^2.1.1    # Finding local storage paths
+  uuid: ^4.2.2             # Generating unique IDs for swimmers/sessions
+  intl: ^0.19.0            # Date formatting
+  socket_io_client: ^3.1.0 # For connecting to other servers (if needed)
+  provider: ^6.1.1         # State management
+  shelf: ^1.4.1            # Web server for the phone
+  shelf_web_socket: ^2.0.0 # WebSocket support for ESP32s
+  web_socket_channel: ^3.0.1 # Missing dependency fix
+  network_info_plus: ^6.0.0 # To find and display the phone's IP
+  flutter_tts: ^4.2.1      # For voice coaching
+  audioplayers: ^6.1.0     # For the start buzzer
+  cupertino_icons: ^1.0.6
+  flutter_blue_plus: ^1.31.0 # Standard BLE Heart Rate
+  watch_connectivity_garmin: ^0.1.12 # Garmin Watches
+  sqflite_common_ffi: ^2.3.3 # SQLite for Windows/Desktop
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+  flutter_launcher_icons: ^0.13.1
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/icon.png"
+  min_sdk_android: 21
+
+flutter:
+  uses-material-design: true

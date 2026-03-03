@@ -1,40 +1,56 @@
-const { io } = require("socket.io-client");
+const io = require('socket.io-client');
+const socket = io('http://localhost:3000');
 
-const socket = io("http://localhost:3000");
+const swimmerIds = [
+    'ESP32-01', 'ESP32-02', 'ESP32-03', 'ESP32-04', 'ESP32-05',
+    'ESP32-06', 'ESP32-07', 'ESP32-08', 'ESP32-09', 'ESP32-10'
+];
 
-const swimmerId = "Mock-Swimmer-01";
+const swimmerNames = [
+    'Michael Phelps', 'Katie Ledecky', 'Caeleb Dressel', 'Adam Peaty', 'Sarah Sjöström',
+    'Kristóf Milák', 'Ariarne Titmus', 'Léon Marchand', 'Mollie O\'Callaghan', 'David Popovici'
+];
 
-socket.on("connect", () => {
-    console.log(`Connected as ${swimmerId}`);
+console.log('--- SWIMLOGGER MOCK DATA GENERATOR ---');
+
+socket.on('connect', () => {
+    console.log('Connected to server. Simulating 10 swimmers...');
     
-    // 1. Join
-    socket.emit("join", JSON.stringify({ type: "swimmer", id: swimmerId }));
+    // 1. All swimmers join and set their names
+    swimmerIds.forEach((id, index) => {
+        socket.emit('join', JSON.stringify({ type: 'swimmer', id: id }));
+        socket.emit('rename_swimmer', JSON.stringify({ id: id, newName: swimmerNames[index] }));
+    });
 
-    // 2. Start Session after 1s
-    setTimeout(() => {
-        console.log("Starting session...");
-        socket.emit("session_start", JSON.stringify({ id: swimmerId, timestamp: Date.now() }));
-    }, 1000);
-
-    // 3. Send 3 laps every 2s
-    let lap = 1;
-    const lapInterval = setInterval(() => {
-        const duration = 1500 + Math.random() * 500; // ~1.5s - 2.0s
-        console.log(`Sending Lap ${lap}: ${duration.toFixed(0)}ms`);
-        socket.emit("lap_completed", JSON.stringify({ id: swimmerId, lap: lap, duration: duration }));
+    // 2. Start Simulation Loop
+    let elapsed = 0;
+    setInterval(() => {
+        elapsed += 100; // 100ms ticks
         
-        lap++;
-        if (lap > 3) {
-            clearInterval(lapInterval);
-            
-            // 4. Stop Session
-            setTimeout(() => {
-                console.log("Stopping session...");
-                socket.emit("session_stop", JSON.stringify({ id: swimmerId, total: 6000 }));
-                console.log("Test Complete. Disconnecting...");
-                socket.disconnect();
-                process.exit(0);
-            }, 1000);
-        }
-    }, 2000);
+        swimmerIds.forEach((id) => {
+            socket.emit('time_update', JSON.stringify({
+                id: id,
+                elapsed: elapsed,
+                lap_elapsed: elapsed % 30000 // Reset lap every 30s
+            }));
+
+            // Simulate a lap every 30 seconds
+            if (elapsed > 0 && elapsed % 30000 === 0) {
+                socket.emit('lap_completed', JSON.stringify({
+                    id: id,
+                    lap: Math.floor(elapsed / 30000),
+                    duration: 30000
+                }));
+            }
+        });
+    }, 100);
+
+    // 3. Randomly start/stop sessions to test UI states
+    swimmerIds.forEach((id) => {
+        socket.emit('session_start', JSON.stringify({ id: id }));
+    });
+});
+
+socket.on('disconnect', () => {
+    console.log('Disconnected from server.');
 });

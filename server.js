@@ -293,6 +293,19 @@ io.on('connection', (socket) => {
 });
 
 const PORT = 3000;
+const os = require('os');
+
 server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+    const interfaces = os.networkInterfaces();
+    console.log(`\x1b[32m[SERVER] SwimLogger running on port ${PORT}\x1b[0m`);
+    
+    Object.keys(interfaces).forEach((name) => {
+        interfaces[name].forEach((iface) => {
+            if (iface.family === 'IPv4' && !iface.internal) {
+                console.log(`\x1b[36m[IP] Connect your device to: http://${iface.address}:${PORT}\x1b[0m`);
+            }
+        });
+    });
+    
+    console.log(`\x1b[33m[LOCAL] Web Dashboard: http://localhost:${PORT}\x1b[0m`);
 });
