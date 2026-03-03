@@ -109,8 +109,7 @@ class SensorSetupView extends StatelessWidget {
             const SizedBox(height: 24),
             const Center(
               child: Text(
-                'Make sure your sensors are in pairing mode
-and Bluetooth is enabled on your phone.',
+                'Make sure your sensors are in pairing mode\nand Bluetooth is enabled on your phone.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11, color: Colors.grey, height: 1.5),
               ),
